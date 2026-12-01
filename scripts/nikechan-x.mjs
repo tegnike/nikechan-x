@@ -933,12 +933,6 @@ async function collectTweetAuthorContext(log) {
   });
   const userId = user?.id || '';
   const nickname = String(user?.nickname || fallbackNickname(displayName, username) || '').trim();
-  if (userId && !user?.nickname && nickname && shouldPersistReactionWorkflow()) {
-    await supabasePatch(`users?id=eq.${encodeURIComponent(userId)}`, {
-      nickname,
-      updated_at: new Date().toISOString(),
-    });
-  }
   if (xMemory.mode === 'live') return { userId, authorName: displayName, nickname,
     text: `投稿者の現在の呼称候補: ${nickname || '未設定'}` };
   const [episodes, thirdParties] = await Promise.all([
