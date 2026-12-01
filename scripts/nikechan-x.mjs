@@ -590,7 +590,12 @@ async function commandMentionResolve(options) {
       workflow: 'mention-reaction',
       releaseMode: releaseMode(),
       revisionCount: Number(pending.revisionCount || 0) + 1,
-      candidates: pending.candidates,
+      candidates: await Promise.all(pending.candidates.map(async (candidate) => {
+        if (xMemory.mode === 'off') return candidate;
+        const log = rows(await supabaseGet(`tweet_logs?id=eq.${encodeURIComponent(candidate.tweetLogId)}&select=id,user_id,body,original_tweet_id`))[0];
+        if (!log) throw new Error('mention_revision_source_missing');
+        return { ...candidate, characterMemory: await xMemory.context(log) };
+      })),
       currentItems: pending.items,
       feedback: decision.feedback,
       instruction: ['Revise currentItems according to feedback and call mention-propose again with full revised items JSON.',
