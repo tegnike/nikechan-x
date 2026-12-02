@@ -146,6 +146,52 @@ test('manual post dry-run validates tweet id and records state', async () => {
   }
 });
 
+test('manual post --max-length none lifts only the length limit in dry-run', async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), 'nikechan-x-test-'));
+  const post = (...args) => spawnSync(process.execPath, ['scripts/nikechan-x.mjs', 'post', '--action', 'tweet', ...args], {
+    cwd: join(import.meta.dirname, '..'),
+    env: {
+      ...process.env,
+      NIKECHAN_X_STATE_DIR: stateDir,
+      NIKECHAN_X_RELEASE_MODE: 'dry-run',
+      SUPABASE_URL: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+    },
+    encoding: 'utf8',
+  });
+  const longText = '今日は返事の温度を少しだけ確かめました。'.repeat(20);
+  try {
+    assert.ok(tweetWeightedLength(longText) > 280);
+
+    const blocked = post('--text', longText);
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.stderr, /too long: \d+\/280/u);
+
+    const posted = post('--text', longText, '--max-length', 'none', '--json');
+    assert.equal(posted.status, 0, posted.stderr);
+    const result = JSON.parse(posted.stdout);
+    assert.equal(result.dryRun, true);
+    assert.equal(result.action, 'tweet');
+    assert.equal(result.text, longText);
+    assert.ok('tweetId' in result && 'url' in result);
+
+    const secret = post('--text', `${longText} sk-${'a'.repeat(30)}`, '--max-length', 'none');
+    assert.notEqual(secret.status, 0);
+    assert.match(secret.stderr, /secret-like token detected/u);
+    assert.doesNotMatch(secret.stderr, /too long/u);
+
+    const numeric = post('--text', '短い文です。', '--max-length', '5');
+    assert.notEqual(numeric.status, 0);
+    assert.match(numeric.stderr, /too long: \d+\/5/u);
+
+    const invalid = post('--text', '短い文です。', '--max-length', 'unlimited');
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /--max-length must be "none" or a positive integer/u);
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
 test('manual post live mode is blocked unless live posting is armed', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'nikechan-x-test-'));
   try {

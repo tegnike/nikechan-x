@@ -54,11 +54,14 @@ node scripts/nikechan-x.mjs thread-context --thread-id <id>
 node scripts/nikechan-x.mjs hashtag-context
 node scripts/nikechan-x.mjs hashtag-execute --items-json '{"items":[...]}' --notify --thread
 node scripts/nikechan-x.mjs cleanup-threads
+node scripts/nikechan-x.mjs post --action tweet --text "..." --max-length none
 node scripts/nikechan-x.mjs state
 node scripts/nikechan-x.mjs doctor
 node scripts/nikechan-x.mjs preflight-live
 node scripts/nikechan-x.mjs release-mode --set dry-run
 ```
+
+`post` の文字数上限は既定で280（Xの重み付き文字数）です。`--max-length <数>` で上限を変え、`--max-length none` で文字数の確認だけを外します。秘密情報や運用名などのほかの確認は外れません。結果は常にJSONで標準出力に出ます（`dryRun`、`tweetId`、`url`、`action` など）。
 
 記録先:
 

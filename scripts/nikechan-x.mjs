@@ -230,7 +230,8 @@ Commands:
   mention-cancel [--reason "..."]
   hashtag-context
   hashtag-execute --items-json '{"items":[...]}' [--notify] [--thread]
-  post --action tweet|reply|quote|retweet --text "..." [--tweet-id id] [--source manual]
+  post --action tweet|reply|quote|retweet --text "..." [--tweet-id id] [--source manual] [--max-length none|<n>]
+       --max-length defaults to 280 weighted characters; "none" skips only the length check
   state
   doctor
   preflight-live
@@ -743,6 +744,7 @@ async function commandPost(options) {
     text: options.text || '',
     tweetId: options.tweetId || options['tweet-id'],
     source: options.source || 'manual',
+    maxLength: parseMaxLengthOption(options.maxLength),
   });
   await recordActivity('manual-post', {
     action,
@@ -761,6 +763,17 @@ async function commandPost(options) {
     result,
   });
   printJsonOrMarkdown(result, options);
+}
+
+// undefined keeps guardText's 280 default; false disables the length check.
+function parseMaxLengthOption(value) {
+  if (value === undefined) return undefined;
+  if (value === 'none') return false;
+  const length = Number(value);
+  if (typeof value !== 'string' || !Number.isInteger(length) || length <= 0) {
+    throw new Error('--max-length must be "none" or a positive integer');
+  }
+  return length;
 }
 
 async function commandState(options) {
