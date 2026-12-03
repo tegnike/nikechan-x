@@ -2185,24 +2185,20 @@ async function readMentionPending() {
 
 async function readMentionPendingForThread(threadId) {
   const normalized = String(threadId || "").trim();
-  if (!normalized) return { pending: null, path: null, current: false };
-  const currentPath = statePath("pending-mention-reaction.json");
-  const current = await readJson(currentPath, null);
-  if (current?.threadId && String(current.threadId) === normalized) {
-    return { pending: current, path: currentPath, current: true };
-  }
-  const archived = await findArchivedMentionPendingByThread(normalized);
-  return archived || { pending: null, path: null, current: false };
+  return findMentionPending((pending) => Boolean(normalized) && String(pending.threadId || "") === normalized);
 }
 
-async function findArchivedMentionPendingByThread(threadId) {
+async function findMentionPending(matches) {
+  const currentPath = statePath("pending-mention-reaction.json");
+  const current = await readJson(currentPath, null);
+  if (current && matches(current)) return { pending: current, path: currentPath, current: true };
   let names = [];
   try {
     names = await readdir(STATE_DIR);
   } catch {
-    return null;
+    names = [];
   }
-  const matches = [];
+  const found = [];
   for (const name of names) {
     if (!/^pending-mention-reaction\..*\.json$/.test(name)) continue;
     if (name.includes(".executed-") || name.includes(".cancelled-")) continue;
@@ -2211,13 +2207,13 @@ async function findArchivedMentionPendingByThread(threadId) {
     const reason = String(pending?.archiveReason || pending?.status || name);
     const canRecoverClosed = name.includes(".closed.") && hasRemainingMentionApprovalItems(pending);
     if (!reason.includes("superseded") && !canRecoverClosed) continue;
-    if (!pending?.threadId || String(pending.threadId) !== threadId) continue;
+    if (!pending || !matches(pending)) continue;
     if (pending.cancelledAt) continue;
     if (pending.executedAt && !hasRemainingMentionApprovalItems(pending)) continue;
-    matches.push({ pending, path, current: false, sortKey: archivedPendingSortKey(name, pending) });
+    found.push({ pending, path, current: false, sortKey: archivedPendingSortKey(name, pending) });
   }
-  matches.sort((a, b) => b.sortKey - a.sortKey);
-  return matches[0] || null;
+  found.sort((a, b) => b.sortKey - a.sortKey);
+  return found[0] || { pending: null, path: null, current: false };
 }
 
 function archivedPendingSortKey(name, pending) {
