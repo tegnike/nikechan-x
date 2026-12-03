@@ -54,7 +54,7 @@ node scripts/nikechan-x.mjs hashtag-context --json
 node scripts/nikechan-x.mjs hashtag-execute --items-json '{"items":[...]}' --json
 ```
 
-`mention-propose --json` は保存したpendingを、`mention-approve --json` と `hashtag-execute --json` は実行結果をJSONで出します。`--revise` は修正元のpendingの `candidates` で返信案を照合するので、あとで `mention-context` が走っても修正できます。`--pending-id` は今のpendingを先に探し、なければ新しい提案に置き換えられたpendingを探します。どちらも、IDが見つからないときと、そのpendingをすべて実行済みのときはエラーで止まります。
+`mention-propose --json` は保存したpendingを、`mention-approve --json` と `hashtag-execute --json` は実行結果をJSONで出します。`--revise` は修正元のpendingの `candidates` で返信案を照合するので、あとで `mention-context` が走っても修正できます。修正元のpendingは `revisedInto` に新しいIDを持ち、承認できなくなります。修正元に実行済みの項目があれば、同じ相手へ2回投稿しないようエラーで止まります。`--pending-id` は今のpendingを先に探し、なければ新しい提案に置き換えられたpendingを探します。どちらも、IDが見つからないときと、そのpendingをすべて実行済みのときはエラーで止まります。
 
 xangiとDiscordで使うコマンド、手で使うコマンド:
 

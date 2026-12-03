@@ -436,7 +436,12 @@ async function commandMentionPropose(options) {
   const parsed = JSON.parse(raw);
   const inputItems = Array.isArray(parsed) ? parsed : parsed.items;
   if (!Array.isArray(inputItems) || !inputItems.length) throw new Error('items-json must be an array or {items: []}');
-  const revised = options.revise ? (await requireMentionPendingById(options.revise)).pending : null;
+  const revisedMatch = options.revise ? await requireMentionPendingById(options.revise) : null;
+  const revised = revisedMatch?.pending || null;
+  const executedIds = [...mentionExecutedItemIds(revised)];
+  if (executedIds.length) {
+    throw new Error(`pending ${revised.id} already executed ${executedIds.join(',')}; a revision would post them again`);
+  }
   const source = revised
     ? { candidates: revised.candidates, revisionCount: Number(revised.revisionCount || 0) + 1, supersedesPendingId: revised.id }
     : await readJson(statePath('mention-context.json'), null);
@@ -472,7 +477,9 @@ async function commandMentionPropose(options) {
     supersedesPendingId: source?.supersedesPendingId || previousPending?.id || undefined,
     ...threadState,
   };
-  if (previousPending) {
+  // A revision replaces the pending it revises, so only the newest revision stays approvable.
+  if (revisedMatch) await retireRevisedMentionPending(revisedMatch, pending.id);
+  if (previousPending && !revisedMatch?.current) {
     await archiveMentionPending(previousPending, 'superseded-by-new-mention-context');
   }
   await writeJsonAtomic(statePath('pending-mention-reaction.json'), pending);
@@ -2227,7 +2234,7 @@ async function findMentionPending(matches) {
     const canRecoverClosed = name.includes(".closed.") && hasRemainingMentionApprovalItems(pending);
     if (!reason.includes("superseded") && !canRecoverClosed) continue;
     if (!pending || !matches(pending)) continue;
-    if (pending.cancelledAt) continue;
+    if (pending.cancelledAt || pending.revisedInto) continue;
     if (pending.executedAt && !hasRemainingMentionApprovalItems(pending)) continue;
     found.push({ pending, path, current: false, sortKey: archivedPendingSortKey(name, pending) });
   }
@@ -2300,16 +2307,23 @@ function summarizeMentionPendingForContext(pending) {
   };
 }
 
-async function archiveMentionPending(pending, reason) {
+async function archiveMentionPending(pending, reason, fields = {}) {
   const path = statePath('pending-mention-reaction.json');
   if (!existsSync(path)) return;
   await writeJsonAtomic(path, {
     ...pending,
+    ...fields,
     status: reason,
     archivedAt: new Date().toISOString(),
     archiveReason: reason,
   });
   await rename(path, statePath(`pending-mention-reaction.${Date.now()}.${reason}.json`));
+}
+
+async function retireRevisedMentionPending(match, revisedInto) {
+  const fields = { revisedInto, revisedAt: new Date().toISOString() };
+  if (match.current) await archiveMentionPending(match.pending, 'revised', fields);
+  else await writeJsonAtomic(match.path, { ...match.pending, ...fields });
 }
 
 async function removeMentionPending() {
