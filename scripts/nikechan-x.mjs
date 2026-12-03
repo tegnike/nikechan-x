@@ -221,7 +221,7 @@ Commands:
   guard --text <tweet> [--source-mode news]
   ai-news-tweet [--notify] [--thread]
   mention-context
-  mention-propose --items-json '{"items":[...]}'
+  mention-propose --items-json '{"items":[...]}' [--revise <pending_id>] [--json]
   notify-mention-pending [--channel <discord_channel_id>] [--thread]
   thread-context --thread-id <discord_thread_id>
   cleanup-threads [--channel <discord_channel_id>]
@@ -436,10 +436,15 @@ async function commandMentionPropose(options) {
   const parsed = JSON.parse(raw);
   const inputItems = Array.isArray(parsed) ? parsed : parsed.items;
   if (!Array.isArray(inputItems) || !inputItems.length) throw new Error('items-json must be an array or {items: []}');
-  const context = await readJson(statePath('mention-context.json'), null);
-  const candidates = Array.isArray(context?.candidates) ? context.candidates : [];
+  const revised = options.revise ? (await requireMentionPendingById(options.revise)).pending : null;
+  const source = revised
+    ? { candidates: revised.candidates, revisionCount: Number(revised.revisionCount || 0) + 1, supersedesPendingId: revised.id }
+    : await readJson(statePath('mention-context.json'), null);
+  const candidates = Array.isArray(source?.candidates) ? source.candidates : [];
   const items = normalizeMentionItems(inputItems, candidates);
-  if (!items.length) throw new Error('no valid mention items matched current candidates');
+  if (!items.length) {
+    throw new Error(revised ? `no valid mention items matched candidates of pending: ${revised.id}` : 'no valid mention items matched current candidates');
+  }
   for (const item of items) for (const action of ['reply','quote']) {
     if (item[`${action}Action`] === action) await xMemory.validate(item, action);
   }
@@ -463,8 +468,8 @@ async function commandMentionPropose(options) {
     candidates,
     items,
     checkedTweetLogIds: candidates.map((candidate) => candidate.tweetLogId).filter(Boolean),
-    revisionCount: Number(context?.revisionCount || 0),
-    supersedesPendingId: previousPending?.id || undefined,
+    revisionCount: Number(source?.revisionCount || 0),
+    supersedesPendingId: source?.supersedesPendingId || previousPending?.id || undefined,
     ...threadState,
   };
   if (previousPending) {
@@ -479,7 +484,8 @@ async function commandMentionPropose(options) {
     itemCount: items.length,
     checkedTweetLogIds: shouldPersistReactionWorkflow() ? pending.checkedTweetLogIds : [],
   }, 'mention-reaction', 'needs_approval');
-  printMentionPendingMarkdown(pending);
+  if (options.json) printJson(pending);
+  else printMentionPendingMarkdown(pending);
 }
 
 async function commandThreadContext(options) {
