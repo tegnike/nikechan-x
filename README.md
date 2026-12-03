@@ -12,8 +12,8 @@ AIニケちゃんのX運用の道具をまとめたリポジトリです。本�
 
 | 担当 | 内容 |
 |---|---|
-| xangi | 定期ジョブの起動（`/opt/nikechan/.xangi/schedules.jsonc` の `sch_x_*`）、承認スレッドでのマスターの返信の受け口 |
-| Codex CLI（ChatGPT認証） | 返信するか・RTするかの判断と文章 |
+| Niuse（nikechan-muse） | メンション反応とハッシュタグ反応の起動、返信するか・RTするかの判断と文章。`/usr/local/sbin/nike-x-react`（rootが持つ入口。`xangi-max` コンテナの中でこのCLIを動かす）から呼ぶ。返信案はNiuseアプリのフィードで承認する |
+| xangi | AIニュース投稿とスレッド掃除の定期起動（`/opt/nikechan/.xangi/schedules.jsonc` の `sch_x_*`） |
 | このリポジトリのCLI | X API、guard、pending保存、記録、Discord通知 |
 
 ## 動いている機能
@@ -21,12 +21,12 @@ AIニケちゃんのX運用の道具をまとめたリポジトリです。本�
 | 機能 | 入口 | 内容 |
 |---|---|---|
 | AIニュース投稿 | `scripts/x-job.sh ai-news` | 未投稿のAIキャラクターニュースを投稿する。LLMなし |
-| メンション返信案 | `scripts/x-job.sh mention-reaction` | メンションへの返信案を作り、Discordの承認スレッドへ出す。承認されるまで投稿しない |
-| ハッシュタグ反応 | `scripts/x-job.sh hashtag-reaction` | `#AIニケちゃん` の投稿をRTするか判断して実行し、Discordへ報告する |
+| メンション返信案 | Niuse → `nike-x-react` | メンションへの返信案を作り、Niuseアプリのフィードへ出す。承認されるまで投稿しない |
+| ハッシュタグ反応 | Niuse → `nike-x-react` | `#AIニケちゃん` の投稿をRTするか判断して実行する。Discordへは報告しない |
 | スレッド掃除 | `scripts/x-job.sh cleanup-threads` | 24時間を過ぎたX用Discordスレッドを消す。LLMなし |
 | Xメモリ | `nikechan-x-memory.timer` → `scripts/x-memory-worker.mjs` | Xでのやり取りから記憶を作り、Supabaseへ保存する |
 
-`x-job.sh` は同じジョブの重複起動を防ぎ、候補が0件ならCodexを起動しません。Codexを使ったジョブのログは `logs/x-jobs/` に直近200件残ります。
+`x-job.sh` は同じジョブの重複起動を防ぎます。Codexで判断する `x-job.sh mention-reaction` と `x-job.sh hashtag-reaction` は、xangiから動かしていたときの入口です。
 
 ## 置いてあるもの
 
@@ -42,6 +42,21 @@ AIニケちゃんのX運用の道具をまとめたリポジトリです。本�
 Git管理しないもの: `.env`、`.xangi/`（xAIの認証情報）、`state/`、`logs/`、`tmp/`、`discord_threads.json`、`node_modules/`
 
 ## CLI
+
+Niuseが `nike-x-react` から使うコマンド:
+
+```bash
+node scripts/nikechan-x.mjs mention-context --json
+node scripts/nikechan-x.mjs mention-propose --items-json '{"items":[...]}' --json
+node scripts/nikechan-x.mjs mention-propose --items-json '{"items":[...]}' --revise <pending_id> --json
+node scripts/nikechan-x.mjs mention-approve --pending-id <pending_id> [--ids m1,m2] --json
+node scripts/nikechan-x.mjs hashtag-context --json
+node scripts/nikechan-x.mjs hashtag-execute --items-json '{"items":[...]}' --json
+```
+
+`mention-propose --json` は保存したpendingを、`mention-approve --json` と `hashtag-execute --json` は実行結果をJSONで出します。`--revise` は修正元のpendingの `candidates` で返信案を照合するので、あとで `mention-context` が走っても修正できます。`--pending-id` は今のpendingを先に探し、なければ新しい提案に置き換えられたpendingを探します。どちらも、IDが見つからないときと、そのpendingをすべて実行済みのときはエラーで止まります。
+
+xangiとDiscordで使うコマンド、手で使うコマンド:
 
 ```bash
 node scripts/nikechan-x.mjs ai-news-tweet --notify --thread
