@@ -226,7 +226,7 @@ Commands:
   thread-context --thread-id <discord_thread_id>
   cleanup-threads [--channel <discord_channel_id>]
   mention-resolve --text <discord reply> [--thread-id <discord_thread_id>] [--notify]
-  mention-approve [--thread-id <discord_thread_id>] [--ids m1,m2]
+  mention-approve [--pending-id <id> | --thread-id <discord_thread_id>] [--ids m1,m2] [--json]
   mention-cancel [--reason "..."]
   hashtag-context
   hashtag-execute --items-json '{"items":[...]}' [--notify] [--thread]
@@ -616,10 +616,12 @@ async function commandMentionResolve(options) {
 }
 
 async function commandMentionApprove(options) {
-  const threadId = options.threadId || options["thread-id"];
-  const match = threadId
-    ? await readMentionPendingForThread(threadId)
-    : { pending: await readMentionPending(), path: statePath("pending-mention-reaction.json"), current: true };
+  const threadId = options.threadId;
+  const match = options.pendingId
+    ? await requireMentionPendingById(options.pendingId)
+    : threadId
+      ? await readMentionPendingForThread(threadId)
+      : { pending: await readMentionPending(), path: statePath("pending-mention-reaction.json"), current: true };
   const pending = match.pending;
   if (!pending) throw new Error(threadId ? `no pending mention-reaction for thread: ${threadId}` : "no pending mention-reaction");
   const explicitIds = String(options.ids || options.id || "").split(",").map((id) => normalizeReactionItemId(id, "m")).filter(Boolean);
@@ -645,6 +647,10 @@ async function commandMentionApprove(options) {
     threadId: pending.threadId || null,
     archivedPending: !match.current,
   }, "mention-reaction", reactionResultStatus(result.results, "skip"));
+  if (options.json) {
+    printJson(result);
+    return;
+  }
   console.log(result.summary);
   for (const entry of result.results) {
     console.log([entry.itemId, entry.action, entry.replyUrl || entry.quoteUrl || entry.error || ""].filter(Boolean).join(" "));
@@ -2186,6 +2192,12 @@ async function readMentionPending() {
 async function readMentionPendingForThread(threadId) {
   const normalized = String(threadId || "").trim();
   return findMentionPending((pending) => Boolean(normalized) && String(pending.threadId || "") === normalized);
+}
+
+async function requireMentionPendingById(pendingId) {
+  const match = await findMentionPending((pending) => pending.id === pendingId);
+  if (!match.pending) throw new Error(`no pending mention-reaction for id: ${pendingId}`);
+  return match;
 }
 
 async function findMentionPending(matches) {

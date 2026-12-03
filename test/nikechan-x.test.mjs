@@ -791,6 +791,55 @@ test('a superseded mention pending is approved only once', () => withStateDir(as
   assert.match(again.stderr, /no pending mention-reaction for thread: thread-old/u);
 }));
 
+async function readCurrentMentionPending(stateDir) {
+  return JSON.parse(await readFile(join(stateDir, 'pending-mention-reaction.json'), 'utf8'));
+}
+
+test('mention-approve --pending-id approves the current pending and prints the result as JSON', () => withStateDir(async (stateDir) => {
+  assert.equal((await proposeFromContext(stateDir, mentionCandidate(1), 'ありがとうございます、励みになります。')).status, 0);
+  const { id } = await readCurrentMentionPending(stateDir);
+
+  const approved = runCli(stateDir, 'mention-approve', '--pending-id', id, '--json');
+  assert.equal(approved.status, 0, approved.stderr);
+  const result = JSON.parse(approved.stdout);
+  assert.equal(result.dryRun, true);
+  assert.match(result.summary, /返信1件/u);
+  assert.deepEqual(result.results, [{ itemId: 'm1', action: 'reply', replyUrl: 'dry-run reply: ありがとうございます、励みになります。' }]);
+
+  const again = runCli(stateDir, 'mention-approve', '--pending-id', id, '--json');
+  assert.notEqual(again.status, 0, again.stdout);
+  assert.match(again.stderr, new RegExp(`no pending mention-reaction for id: ${id}`, 'u'));
+}));
+
+test('mention-approve --pending-id approves a pending that a newer proposal superseded', () => withStateDir(async (stateDir) => {
+  assert.equal((await proposeFromContext(stateDir, mentionCandidate(1), 'ありがとうございます、励みになります。')).status, 0);
+  const older = await readCurrentMentionPending(stateDir);
+  assert.equal((await proposeFromContext(stateDir, mentionCandidate(2), 'うれしいです、ありがとうございます。')).status, 0);
+  const newer = await readCurrentMentionPending(stateDir);
+
+  const approved = runCli(stateDir, 'mention-approve', '--pending-id', older.id, '--json');
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.deepEqual(JSON.parse(approved.stdout).results, [
+    { itemId: 'm1', action: 'reply', replyUrl: 'dry-run reply: ありがとうございます、励みになります。' },
+  ]);
+  assert.equal((await readCurrentMentionPending(stateDir)).id, newer.id);
+
+  const again = runCli(stateDir, 'mention-approve', '--pending-id', older.id);
+  assert.notEqual(again.status, 0, again.stdout);
+
+  const newerApproved = runCli(stateDir, 'mention-approve', '--pending-id', newer.id, '--json');
+  assert.equal(newerApproved.status, 0, newerApproved.stderr);
+  assert.equal(JSON.parse(newerApproved.stdout).results[0].replyUrl, 'dry-run reply: うれしいです、ありがとうございます。');
+}));
+
+test('mention-approve --pending-id fails for an unknown id', () => withStateDir(async (stateDir) => {
+  assert.equal((await proposeFromContext(stateDir, mentionCandidate(1), 'ありがとうございます、励みになります。')).status, 0);
+  const approved = runCli(stateDir, 'mention-approve', '--pending-id', 'no-such-pending', '--json');
+  assert.notEqual(approved.status, 0, approved.stdout);
+  assert.equal(approved.stdout, '');
+  assert.match(approved.stderr, /no pending mention-reaction for id: no-such-pending/u);
+}));
+
 test('hashtag execute dry-run reports retweets without credentials', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'nikechan-x-test-'));
   try {
