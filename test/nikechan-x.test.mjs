@@ -944,6 +944,27 @@ test('hashtag execute dry-run reports retweets without credentials', async () =>
   }
 });
 
+test('hashtag-execute --json prints the result object', () => withStateDir(async (stateDir) => {
+  const candidates = [
+    { id: 'h1', tweetLogId: 'log-1', postId: '1000000001', username: 'lilyAIstudy', displayName: 'リリー', body: '#AIニケちゃん ファンアートです' },
+    { id: 'h2', tweetLogId: 'log-2', postId: '2000000001', username: 'spammer', displayName: 'spam', body: '#AIニケちゃん 稼げる話' },
+  ];
+  await writeFile(join(stateDir, 'hashtag-context.json'), `${JSON.stringify({ candidates })}\n`);
+  const items = [
+    { ...candidates[0], action: 'retweet', reason: 'ファンアートのため' },
+    { ...candidates[1], action: 'skip', reason: '関係のない宣伝' },
+  ];
+  const executed = runCli(stateDir, 'hashtag-execute', '--items-json', JSON.stringify({ items }), '--json');
+  assert.equal(executed.status, 0, executed.stderr);
+  const result = JSON.parse(executed.stdout);
+  assert.equal(result.dryRun, true);
+  assert.match(result.summary, /RT1件、スキップ1件/u);
+  assert.deepEqual(result.results, [
+    { itemId: 'h1', action: 'retweet', reason: 'ファンアートのため', url: 'dry-run retweet: 1000000001' },
+    { itemId: 'h2', action: 'skip', reason: '関係のない宣伝' },
+  ]);
+}));
+
 test('person profile keeps only checked note fields and who wrote them', async () => {
   const { projectPersonProfile } = await import('../scripts/nikechan-x.mjs');
   assert.deepEqual(projectPersonProfile({ person: { profiles: [

@@ -229,7 +229,7 @@ Commands:
   mention-approve [--pending-id <id> | --thread-id <discord_thread_id>] [--ids m1,m2] [--json]
   mention-cancel [--reason "..."]
   hashtag-context
-  hashtag-execute --items-json '{"items":[...]}' [--notify] [--thread]
+  hashtag-execute --items-json '{"items":[...]}' [--notify] [--thread] [--json]
   post --action tweet|reply|quote|retweet --text "..." [--tweet-id id] [--source manual] [--max-length none|<n>]
        --max-length defaults to 280 weighted characters; "none" skips only the length check
   state
@@ -746,7 +746,8 @@ async function commandHashtagExecute(options) {
       }
     }
   }
-  console.log(report);
+  if (options.json) printJson(result);
+  else console.log(report);
 }
 
 async function commandPost(options) {
