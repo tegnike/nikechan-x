@@ -226,7 +226,9 @@ Commands:
   thread-context --thread-id <discord_thread_id>
   cleanup-threads [--channel <discord_channel_id>]
   mention-resolve --text <discord reply> [--thread-id <discord_thread_id>] [--notify]
-  mention-approve [--pending-id <id> | --thread-id <discord_thread_id>] [--ids m1,m2] [--json]
+  mention-approve --pending-id <id> --ids m1,m2 --expect-json '{"items":[...]}' [--json]
+        posts only when the items' id, postId, replyAction, replyText, quoteAction and quoteText equal the copy
+  mention-approve [--thread-id <discord_thread_id>] [--ids m1,m2] [--json]
   mention-cancel [--reason "..."]
   hashtag-context
   hashtag-execute --items-json '{"items":[...]}' [--notify] [--thread] [--json]
@@ -630,6 +632,10 @@ async function commandMentionResolve(options) {
 
 async function commandMentionApprove(options) {
   const threadId = options.threadId;
+  const explicitIds = String(options.ids || options.id || "").split(",").map((id) => normalizeReactionItemId(id, "m")).filter(Boolean);
+  if (options.pendingId && (!explicitIds.length || !options.expectJson)) {
+    throw new Error("--pending-id requires --ids and --expect-json");
+  }
   const match = options.pendingId
     ? await requireMentionPendingById(options.pendingId)
     : threadId
@@ -637,7 +643,7 @@ async function commandMentionApprove(options) {
       : { pending: await readMentionPending(), path: statePath("pending-mention-reaction.json"), current: true };
   const pending = match.pending;
   if (!pending) throw new Error(threadId ? `no pending mention-reaction for thread: ${threadId}` : "no pending mention-reaction");
-  const explicitIds = String(options.ids || options.id || "").split(",").map((id) => normalizeReactionItemId(id, "m")).filter(Boolean);
+  if (options.pendingId) verifyApprovedMentionCopy(pending, explicitIds, options.expectJson);
   const ids = explicitIds.length ? explicitIds : mentionApprovalDefaultIds(pending);
   if (!ids.length) throw new Error("missing --ids and no actionable mention items");
   const alreadyExecuted = mentionExecutedItemIds(pending);
@@ -1409,6 +1415,32 @@ function parseReactionApprovalReply(text, itemIds = []) {
 
 function hasApprovalIntent(text) {
   return /ok|OK|承認|投稿して|リプして|返信OK|引用して|実行して|post|どうぞ|お願い|そのまま|これで|いいよ|進めて|やって/u.test(String(text || ''));
+}
+
+const APPROVED_MENTION_FIELDS = ['id', 'postId', 'replyAction', 'replyText', 'quoteAction', 'quoteText'];
+
+// The master approves Niuse's copy of the proposal, not this pending. Post only when that copy
+// matches the selected items field by field, so the approved text is the posted text.
+function verifyApprovedMentionCopy(pending, ids, expectJson) {
+  let expected;
+  try {
+    expected = JSON.parse(expectJson);
+  } catch {
+    throw new Error('--expect-json is not valid JSON');
+  }
+  const items = expected?.items;
+  if (!Array.isArray(items)) throw new Error('--expect-json must be {"items": [...]}');
+  const selected = [...new Set(ids)].sort();
+  const copied = items.map((item) => item?.id);
+  if (copied.length !== selected.length || [...copied].sort().some((id, index) => id !== selected[index])) {
+    throw new Error(`--expect-json items (${copied.join(',')}) do not match --ids (${selected.join(',')})`);
+  }
+  for (const copy of items) {
+    const item = pending.items.find((candidate) => candidate.id === copy.id);
+    if (!item) throw new Error(`pending ${pending.id} has no item ${copy.id}`);
+    const differing = APPROVED_MENTION_FIELDS.filter((field) => (item[field] ?? '') !== (copy[field] ?? ''));
+    if (differing.length) throw new Error(`pending ${pending.id} item ${copy.id} differs from the approved copy: ${differing.join(', ')}`);
+  }
 }
 
 function mentionApprovalDefaultIds(pending) {

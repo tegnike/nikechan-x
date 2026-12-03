@@ -795,18 +795,29 @@ async function readCurrentMentionPending(stateDir) {
   return JSON.parse(await readFile(join(stateDir, 'pending-mention-reaction.json'), 'utf8'));
 }
 
+// What Niuse showed the master for these items: the fields that decide what is posted where.
+const approvedCopy = (pending, ids) => ({
+  items: pending.items.filter((item) => ids.includes(item.id))
+    .map(({ id, postId, replyAction, replyText, quoteAction, quoteText }) => ({ id, postId, replyAction, replyText, quoteAction, quoteText })),
+});
+
+function approveById(stateDir, pending, ids = 'm1', expected = approvedCopy(pending, ids.split(','))) {
+  return runCli(stateDir, 'mention-approve', '--pending-id', pending.id, '--ids', ids, '--expect-json', JSON.stringify(expected), '--json');
+}
+
 test('mention-approve --pending-id approves the current pending and prints the result as JSON', () => withStateDir(async (stateDir) => {
   assert.equal((await proposeFromContext(stateDir, mentionCandidate(1), 'ありがとうございます、励みになります。')).status, 0);
-  const { id } = await readCurrentMentionPending(stateDir);
+  const current = await readCurrentMentionPending(stateDir);
+  const { id } = current;
 
-  const approved = runCli(stateDir, 'mention-approve', '--pending-id', id, '--json');
+  const approved = approveById(stateDir, current);
   assert.equal(approved.status, 0, approved.stderr);
   const result = JSON.parse(approved.stdout);
   assert.equal(result.dryRun, true);
   assert.match(result.summary, /返信1件/u);
   assert.deepEqual(result.results, [{ itemId: 'm1', action: 'reply', replyUrl: 'dry-run reply: ありがとうございます、励みになります。' }]);
 
-  const again = runCli(stateDir, 'mention-approve', '--pending-id', id, '--json');
+  const again = approveById(stateDir, current);
   assert.notEqual(again.status, 0, again.stdout);
   assert.match(again.stderr, new RegExp(`no pending mention-reaction for id: ${id}`, 'u'));
 }));
@@ -817,17 +828,17 @@ test('mention-approve --pending-id approves a pending that a newer proposal supe
   assert.equal((await proposeFromContext(stateDir, mentionCandidate(2), 'うれしいです、ありがとうございます。')).status, 0);
   const newer = await readCurrentMentionPending(stateDir);
 
-  const approved = runCli(stateDir, 'mention-approve', '--pending-id', older.id, '--json');
+  const approved = approveById(stateDir, older);
   assert.equal(approved.status, 0, approved.stderr);
   assert.deepEqual(JSON.parse(approved.stdout).results, [
     { itemId: 'm1', action: 'reply', replyUrl: 'dry-run reply: ありがとうございます、励みになります。' },
   ]);
   assert.equal((await readCurrentMentionPending(stateDir)).id, newer.id);
 
-  const again = runCli(stateDir, 'mention-approve', '--pending-id', older.id);
+  const again = approveById(stateDir, older);
   assert.notEqual(again.status, 0, again.stdout);
 
-  const newerApproved = runCli(stateDir, 'mention-approve', '--pending-id', newer.id, '--json');
+  const newerApproved = approveById(stateDir, newer);
   assert.equal(newerApproved.status, 0, newerApproved.stderr);
   assert.equal(JSON.parse(newerApproved.stdout).results[0].replyUrl, 'dry-run reply: うれしいです、ありがとうございます。');
 }));
@@ -869,7 +880,7 @@ test('mention-propose --revise takes candidates from the revised pending, not th
   assert.equal(secondRevision.revisionCount, 2);
   assert.equal(secondRevision.supersedesPendingId, revision.id);
 
-  const newerApproved = runCli(stateDir, 'mention-approve', '--pending-id', newer.id, '--json');
+  const newerApproved = approveById(stateDir, newer);
   assert.equal(newerApproved.status, 0, newerApproved.stderr);
   assert.equal(JSON.parse(newerApproved.stdout).results[0].replyUrl, 'dry-run reply: うれしいです、ありがとうございます。');
 }));
@@ -902,7 +913,7 @@ test('mention-propose --revise leaves only the new revision approvable', () => w
   const latest = JSON.parse(latestOut.stdout);
 
   for (const pending of [original, revision]) {
-    const approved = runCli(stateDir, 'mention-approve', '--pending-id', pending.id, '--json');
+    const approved = approveById(stateDir, pending);
     assert.notEqual(approved.status, 0, approved.stdout);
     assert.match(approved.stderr, new RegExp(`no pending mention-reaction for id: ${pending.id}`, 'u'));
     const again = revise(pending.id, '応援ありがとうございます。');
@@ -911,10 +922,10 @@ test('mention-propose --revise leaves only the new revision approvable', () => w
   assert.equal((await readCurrentMentionPending(stateDir)).id, latest.id);
   assert.deepEqual(await mentionPendingFilesById(stateDir), { [original.id]: 1, [newer.id]: 1, [revision.id]: 1, [latest.id]: 1 });
 
-  const latestApproved = runCli(stateDir, 'mention-approve', '--pending-id', latest.id, '--json');
+  const latestApproved = approveById(stateDir, latest);
   assert.equal(latestApproved.status, 0, latestApproved.stderr);
   assert.equal(JSON.parse(latestApproved.stdout).results[0].replyUrl, 'dry-run reply: 応援ありがとうございます。これからもがんばります。');
-  const newerApproved = runCli(stateDir, 'mention-approve', '--pending-id', newer.id, '--json');
+  const newerApproved = approveById(stateDir, newer);
   assert.equal(newerApproved.status, 0, newerApproved.stderr);
   assert.equal(JSON.parse(newerApproved.stdout).results[0].replyUrl, 'dry-run reply: うれしいです、ありがとうございます。');
 }));
@@ -925,7 +936,7 @@ test('mention-propose --revise refuses a pending with executed items and keeps t
   await writeFile(join(stateDir, 'mention-context.json'), `${JSON.stringify({ candidates })}\n`);
   assert.equal(runCli(stateDir, 'mention-propose', '--items-json', JSON.stringify({ items })).status, 0);
   const pending = await readCurrentMentionPending(stateDir);
-  const first = runCli(stateDir, 'mention-approve', '--pending-id', pending.id, '--ids', 'm1', '--json');
+  const first = approveById(stateDir, pending, 'm1');
   assert.equal(first.status, 0, first.stderr);
 
   const revised = runCli(stateDir, 'mention-propose', '--revise', pending.id,
@@ -934,7 +945,7 @@ test('mention-propose --revise refuses a pending with executed items and keeps t
   assert.match(revised.stderr, new RegExp(`pending ${pending.id} already executed m1`, 'u'));
   assert.deepEqual(Object.keys(await mentionPendingFilesById(stateDir)), [pending.id]);
 
-  const rest = runCli(stateDir, 'mention-approve', '--pending-id', pending.id, '--ids', 'm2', '--json');
+  const rest = approveById(stateDir, pending, 'm2');
   assert.equal(rest.status, 0, rest.stderr);
   assert.deepEqual(JSON.parse(rest.stdout).results, [{ itemId: 'm2', action: 'reply', replyUrl: 'dry-run reply: うれしいです、ありがとうございます。' }]);
 }));
@@ -952,10 +963,77 @@ test('mention-propose --revise fails for an unknown pending id and keeps the cur
 
 test('mention-approve --pending-id fails for an unknown id', () => withStateDir(async (stateDir) => {
   assert.equal((await proposeFromContext(stateDir, mentionCandidate(1), 'ありがとうございます、励みになります。')).status, 0);
-  const approved = runCli(stateDir, 'mention-approve', '--pending-id', 'no-such-pending', '--json');
+  const approved = approveById(stateDir, { id: 'no-such-pending', items: [] });
   assert.notEqual(approved.status, 0, approved.stdout);
   assert.equal(approved.stdout, '');
   assert.match(approved.stderr, /no pending mention-reaction for id: no-such-pending/u);
+}));
+
+async function proposeTwoMentions(stateDir) {
+  const candidates = [mentionCandidate(1), { ...mentionCandidate(2), id: 'm2' }];
+  const items = [
+    mentionItem(candidates[0], 'ありがとうございます、励みになります。'),
+    { ...mentionItem(candidates[1], 'うれしいです、ありがとうございます。'), quoteAction: 'quote', quoteText: '応援してもらえました。' },
+  ];
+  await writeFile(join(stateDir, 'mention-context.json'), `${JSON.stringify({ candidates })}\n`);
+  assert.equal(runCli(stateDir, 'mention-propose', '--items-json', JSON.stringify({ items })).status, 0);
+  return readCurrentMentionPending(stateDir);
+}
+
+test('mention-approve --pending-id requires --ids and --expect-json', () => withStateDir(async (stateDir) => {
+  const pending = await proposeTwoMentions(stateDir);
+  const expected = JSON.stringify(approvedCopy(pending, ['m1']));
+  for (const args of [[], ['--ids', 'm1'], ['--expect-json', expected]]) {
+    const approved = runCli(stateDir, 'mention-approve', '--pending-id', pending.id, ...args, '--json');
+    assert.notEqual(approved.status, 0, args.join(' '));
+    assert.equal(approved.stdout, '', args.join(' '));
+    assert.match(approved.stderr, /--pending-id requires --ids and --expect-json/u, args.join(' '));
+  }
+  assert.deepEqual(await readCurrentMentionPending(stateDir), pending);
+}));
+
+test('mention-approve --pending-id posts nothing unless --expect-json matches the selected items exactly', () => withStateDir(async (stateDir) => {
+  const pending = await proposeTwoMentions(stateDir);
+  const copy = approvedCopy(pending, ['m1', 'm2']);
+  const edit = (index, fields) => ({ items: copy.items.map((item, i) => (i === index ? { ...item, ...fields } : item)) });
+  const refused = [
+    ['m1,m2', edit(0, { replyText: '別の返信です。' })],
+    ['m1,m2', edit(1, { quoteText: '別の引用です。' })],
+    ['m1,m2', edit(0, { postId: '9000000001' })],
+    ['m1,m2', edit(0, { replyAction: 'skip' })],
+    ['m1,m2', edit(0, { quoteAction: 'quote', quoteText: '引用も足しました。' })],
+    ['m1,m2', { items: [copy.items[0]] }],
+    ['m1', copy],
+    ['m1,m2', { items: [copy.items[0], copy.items[0]] }],
+    ['m1,m9', { items: [copy.items[0], { ...copy.items[0], id: 'm9' }] }],
+    ['m1', { items: copy.items[0] }],
+    ['m1', '{"items": ['],
+  ];
+  for (const [ids, expected] of refused) {
+    const approved = runCli(stateDir, 'mention-approve', '--pending-id', pending.id, '--ids', ids,
+      '--expect-json', typeof expected === 'string' ? expected : JSON.stringify(expected), '--json');
+    assert.notEqual(approved.status, 0, JSON.stringify(expected));
+    assert.equal(approved.stdout, '', JSON.stringify(expected));
+  }
+  assert.deepEqual(await readCurrentMentionPending(stateDir), pending);
+  assert.ok(!(await readdir(stateDir)).includes('last-mention-reaction-result.json'));
+
+  // Niuse's copy sends null for text the pending lacks; approveById elsewhere omits it.
+  const m1 = copy.items[0];
+  assert.equal(m1.quoteText, undefined);
+  const approved = approveById(stateDir, pending, 'm1', { items: [{ ...m1, quoteText: null }] });
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.deepEqual(JSON.parse(approved.stdout).results, [
+    { itemId: 'm1', action: 'reply', replyUrl: 'dry-run reply: ありがとうございます、励みになります。' },
+  ]);
+  const rest = approveById(stateDir, pending, 'm2');
+  assert.equal(rest.status, 0, rest.stderr);
+  assert.deepEqual(JSON.parse(rest.stdout).results, [{
+    itemId: 'm2',
+    action: 'reply+quote',
+    replyUrl: 'dry-run reply: うれしいです、ありがとうございます。',
+    quoteUrl: 'dry-run quote: 応援してもらえました。',
+  }]);
 }));
 
 test('hashtag execute dry-run reports retweets without credentials', async () => {
