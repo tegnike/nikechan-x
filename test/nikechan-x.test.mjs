@@ -721,6 +721,76 @@ test('mention propose supersedes old pending and notify does not resend existing
   }
 });
 
+function runCli(stateDir, ...args) {
+  return spawnSync(process.execPath, ['scripts/nikechan-x.mjs', ...args], {
+    cwd: join(import.meta.dirname, '..'),
+    env: {
+      ...process.env,
+      NIKECHAN_X_STATE_DIR: stateDir,
+      NIKECHAN_X_RELEASE_MODE: 'dry-run',
+      NIKECHAN_X_CHARACTER_MEMORY_MODE: 'off',
+      DISCORD_BOT_TOKEN: '',
+      SUPABASE_URL: '',
+      SUPABASE_SERVICE_ROLE_KEY: '',
+    },
+    encoding: 'utf8',
+  });
+}
+
+async function withStateDir(run) {
+  const stateDir = await mkdtemp(join(tmpdir(), 'nikechan-x-test-'));
+  try {
+    await run(stateDir);
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+}
+
+const mentionCandidate = (n) => ({
+  id: 'm1',
+  tweetLogId: `log-${n}`,
+  postId: `${n}000000001`,
+  username: `fan${n}`,
+  displayName: `ファン${n}`,
+  type: 'reply',
+  body: `@ai_nikechan 応援してます ${n}`,
+});
+
+const mentionItem = (candidate, replyText) => ({
+  ...candidate,
+  replyAction: 'reply',
+  quoteAction: 'skip',
+  replyText,
+  reason: '応援への返信',
+});
+
+async function proposeFromContext(stateDir, candidate, replyText, ...args) {
+  await writeFile(join(stateDir, 'mention-context.json'), `${JSON.stringify({ candidates: [candidate] })}\n`);
+  return runCli(stateDir, 'mention-propose', '--items-json', JSON.stringify({ items: [mentionItem(candidate, replyText)] }), ...args);
+}
+
+test('a superseded mention pending is approved only once', () => withStateDir(async (stateDir) => {
+  const old = mentionCandidate(1);
+  await writeFile(join(stateDir, 'pending-mention-reaction.json'), `${JSON.stringify({
+    id: 'old-pending',
+    kind: 'mention-reaction',
+    status: 'needs_approval',
+    threadId: 'thread-old',
+    candidates: [old],
+    items: [mentionItem(old, 'ありがとうございます、励みになります。')],
+  })}\n`);
+  const proposed = await proposeFromContext(stateDir, mentionCandidate(2), 'うれしいです、ありがとうございます。');
+  assert.equal(proposed.status, 0, proposed.stderr);
+
+  const approved = runCli(stateDir, 'mention-approve', '--thread-id', 'thread-old');
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.match(approved.stdout, /返信1件/u);
+
+  const again = runCli(stateDir, 'mention-approve', '--thread-id', 'thread-old');
+  assert.notEqual(again.status, 0, again.stdout);
+  assert.match(again.stderr, /no pending mention-reaction for thread: thread-old/u);
+}));
+
 test('hashtag execute dry-run reports retweets without credentials', async () => {
   const stateDir = await mkdtemp(join(tmpdir(), 'nikechan-x-test-'));
   try {

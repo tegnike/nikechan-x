@@ -2284,14 +2284,13 @@ function summarizeMentionPendingForContext(pending) {
 async function archiveMentionPending(pending, reason) {
   const path = statePath('pending-mention-reaction.json');
   if (!existsSync(path)) return;
-  const archived = {
+  await writeJsonAtomic(path, {
     ...pending,
     status: reason,
     archivedAt: new Date().toISOString(),
     archiveReason: reason,
-  };
-  await writeJsonAtomic(statePath(`pending-mention-reaction.${Date.now()}.${reason}.json`), archived);
-  await rename(path, statePath(`pending-mention-reaction.${Date.now()}.closed.json`));
+  });
+  await rename(path, statePath(`pending-mention-reaction.${Date.now()}.${reason}.json`));
 }
 
 async function removeMentionPending() {
