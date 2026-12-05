@@ -444,8 +444,9 @@ async function commandMentionPropose(options) {
   if (executedIds.length) {
     throw new Error(`pending ${revised.id} already executed ${executedIds.join(',')}; a revision would post them again`);
   }
+  // A revision recalls memory again: the recall bound to the revised pending may no longer validate.
   const source = revised
-    ? { candidates: revised.candidates, revisionCount: Number(revised.revisionCount || 0) + 1, supersedesPendingId: revised.id }
+    ? { candidates: await withFreshCharacterMemory(revised.candidates), revisionCount: Number(revised.revisionCount || 0) + 1, supersedesPendingId: revised.id }
     : await readJson(statePath('mention-context.json'), null);
   const candidates = Array.isArray(source?.candidates) ? source.candidates : [];
   const items = normalizeMentionItems(inputItems, candidates);
@@ -495,6 +496,15 @@ async function commandMentionPropose(options) {
   }, 'mention-reaction', 'needs_approval');
   if (options.json) printJson(pending);
   else printMentionPendingMarkdown(pending);
+}
+
+async function withFreshCharacterMemory(candidates) {
+  return Promise.all(candidates.map(async (candidate) => {
+    if (xMemory.mode === 'off') return candidate;
+    const log = rows(await supabaseGet(`tweet_logs?id=eq.${encodeURIComponent(candidate.tweetLogId)}&select=id,user_id,body,original_tweet_id`))[0];
+    if (!log) throw new Error('mention_revision_source_missing');
+    return { ...candidate, characterMemory: await xMemory.context(log) };
+  }));
 }
 
 async function commandThreadContext(options) {
@@ -606,12 +616,7 @@ async function commandMentionResolve(options) {
       workflow: 'mention-reaction',
       releaseMode: releaseMode(),
       revisionCount: Number(pending.revisionCount || 0) + 1,
-      candidates: await Promise.all(pending.candidates.map(async (candidate) => {
-        if (xMemory.mode === 'off') return candidate;
-        const log = rows(await supabaseGet(`tweet_logs?id=eq.${encodeURIComponent(candidate.tweetLogId)}&select=id,user_id,body,original_tweet_id`))[0];
-        if (!log) throw new Error('mention_revision_source_missing');
-        return { ...candidate, characterMemory: await xMemory.context(log) };
-      })),
+      candidates: await withFreshCharacterMemory(pending.candidates),
       currentItems: pending.items,
       feedback: decision.feedback,
       instruction: ['Revise currentItems according to feedback and call mention-propose again with full revised items JSON.',

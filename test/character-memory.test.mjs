@@ -107,3 +107,30 @@ test('query vectors are generated once and reused for independent reply/quote re
   } });
   await m.context(log); assert.equal(embedded, 1); assert.equal(n, 4);
 });
+
+test('a revised proposal is bound to a fresh recall, not the stale one of the pending it revises', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { runInNewContext } = await import('node:vm');
+  const source = await readFile(new URL('../scripts/nikechan-x.mjs', import.meta.url), 'utf8');
+  // withFreshCharacterMemory sits between the two.
+  const fn = source.slice(source.indexOf('async function commandMentionPropose('), source.indexOf('async function commandThreadContext('));
+  const revised = { id: 'old', candidates: [{ tweetLogId: 'log-1', characterMemory: 'stale' }], items: [] };
+  let written;
+  const context = {
+    options: { itemsJson: JSON.stringify({ items: [{ id: 'm1', replyText: 'ok' }] }), revise: 'old' },
+    requireMentionPendingById: async () => ({ pending: revised, current: true }),
+    mentionExecutedItemIds: () => new Set(),
+    readJson: async () => null, readMentionPending: async () => revised,
+    normalizeMentionItems: (items, candidates) => items.map(item => ({ ...item, replyAction: 'reply', characterMemory: candidates[0].characterMemory })),
+    xMemory: { mode: 'live', context: async log => `fresh:${log.id}`,
+      validate: async item => { if (item.characterMemory !== 'fresh:log-1') throw Error('character_memory_changed'); } },
+    supabaseGet: async path => [{ id: decodeURIComponent(path.match(/id=eq\.([^&]+)/)[1]) }], rows: x => x,
+    randomUUID: () => 'new', retireRevisedMentionPending: async () => {}, archiveMentionPending: async () => {},
+    writeJsonAtomic: async (_path, value) => { written = value; }, statePath: x => x,
+    shouldPersistReactionWorkflow: () => false, recordActivity: async () => {}, printJson: () => {}, printMentionPendingMarkdown: () => {},
+    encodeURIComponent, Number, Promise, Error, JSON, Date,
+  };
+  await runInNewContext(fn + '\ncommandMentionPropose(options)', context);
+  assert.equal(written.items[0].characterMemory, 'fresh:log-1');
+  assert.equal(written.candidates[0].characterMemory, 'fresh:log-1');
+});
