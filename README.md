@@ -20,7 +20,7 @@ AIニケちゃんのX運用の道具をまとめたリポジトリです。本�
 
 | 機能 | 入口 | 内容 |
 |---|---|---|
-| AIニュース投稿 | `scripts/x-job.sh ai-news` | 未投稿のAIキャラクターニュースを投稿する。LLMなし |
+| AIニュース投稿 | `scripts/x-job.sh ai-news` | 未投稿のAIキャラクターニュースを投稿する。LLMなし。Discordへは報告しない（2026-12-14から。失敗はxangiがエラーとして通知する） |
 | メンション返信案 | Niuse → `nike-x-react` | メンションへの返信案を作り、Niuseアプリのフィードへ出す。承認されるまで投稿しない |
 | ハッシュタグ反応 | Niuse → `nike-x-react` | `#AIニケちゃん` の投稿をRTするか判断して実行する。Discordへは報告しない |
 | スレッド掃除 | `scripts/x-job.sh cleanup-threads` | 24時間を過ぎたX用Discordスレッドを消す。LLMなし |
@@ -59,7 +59,7 @@ node scripts/nikechan-x.mjs hashtag-execute --items-json '{"items":[...]}' --jso
 xangiとDiscordで使うコマンド、手で使うコマンド:
 
 ```bash
-node scripts/nikechan-x.mjs ai-news-tweet --notify --thread
+node scripts/nikechan-x.mjs ai-news-tweet
 node scripts/nikechan-x.mjs mention-context
 node scripts/nikechan-x.mjs mention-propose --items-json '{"items":[...]}'
 node scripts/nikechan-x.mjs notify-mention-pending --thread

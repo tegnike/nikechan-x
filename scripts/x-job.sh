@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AIニケちゃんのX運用の定期ジョブ。xangiのスケジューラーからcommandとして呼ばれる。
 #
-#   scripts/x-job.sh ai-news           未投稿のAIキャラクターニュースを投稿する（LLMなし）
+#   scripts/x-job.sh ai-news           未投稿のAIキャラクターニュースを投稿する（LLMなし、Discordへは報告しない）
 #   scripts/x-job.sh cleanup-threads   24時間を過ぎたX用Discordスレッドを消す（LLMなし）
 #   scripts/x-job.sh mention-reaction  メンションへの返信候補を作り、承認スレッドへ出す（Codex）
 #   scripts/x-job.sh hashtag-reaction  #AIニケちゃん の投稿をRTするか判断して実行する（Codex）
@@ -66,7 +66,8 @@ EOF
 
 case "$job" in
   ai-news)
-    "${CLI[@]}" ai-news-tweet --notify --thread --json >"$ROOT/state/last-ai-news-job.json"
+    # 成功の報告はDiscordへ出さない。失敗は非0の終了で、xangiがエラーとして通知する
+    "${CLI[@]}" ai-news-tweet --json >"$ROOT/state/last-ai-news-job.json"
     ;;
   cleanup-threads)
     "${CLI[@]}" cleanup-threads --json >"$ROOT/state/last-thread-cleanup-job.json"
