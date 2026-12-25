@@ -69,6 +69,7 @@ test('the approval command keeps a stale pending proposal open and performs no X
   const fn = source.slice(source.indexOf('async function commandMentionApprove('), source.indexOf('async function commandMentionCancel('));
   let mutations = 0;
   const context = { command: null, options: { ids: 'm1' },
+    isBlockedMentionItem: () => false,
     readMentionPending: async () => ({ items: [{ id: 'm1', replyAction: 'reply', replyText: 'old' }] }),
     statePath: x => x, normalizeReactionItemId: x => x, mentionExecutedItemIds: () => new Set(),
     xMemory: { validate: async () => { throw Error('stale'); } },
@@ -121,6 +122,7 @@ test('a revised proposal is bound to a fresh recall, not the stale one of the pe
     requireMentionPendingById: async () => ({ pending: revised, current: true }),
     mentionExecutedItemIds: () => new Set(),
     readJson: async () => null, readMentionPending: async () => revised,
+    isBlockedMentionReactionAuthor: () => false,
     normalizeMentionItems: (items, candidates) => items.map(item => ({ ...item, replyAction: 'reply', characterMemory: candidates[0].characterMemory })),
     xMemory: { mode: 'live', context: async log => `fresh:${log.id}`,
       validate: async item => { if (item.characterMemory !== 'fresh:log-1') throw Error('character_memory_changed'); } },

@@ -31,7 +31,7 @@ const PERSON_PROFILE_INSTRUCTIONS = [
   'personProfile.recentStreamVisits, when present, is a fact: the author commented in these AI Nike / master YouTube streams in the last 7 days (date is Europe/Warsaw). Mention it only when it fits naturally, e.g. a short thanks for coming when the post is about or right after a stream. Do not bring it up for unrelated posts and never recite comment counts.',
   'When personProfile is present, set replyUsedPersonProfile / quoteUsedPersonProfile to true only if memo, context, or correction actually shaped that text (guidance alone does not count).',
 ];
-const MENTION_REACTION_BLOCKED_HANDLES = new Set(['kirisaki_99', 'bl_fox26', 'h_koyomi_ai', 'mar_3simai', 'makiyaeno', 'ai_300', 'belajar_ai_noob', 'outsourcepm', 'wedelia_app']);
+const MENTION_REACTION_BLOCKED_HANDLES = new Set(['tegnike', 'kirisaki_99', 'bl_fox26', 'h_koyomi_ai', 'mar_3simai', 'makiyaeno', 'ai_300', 'belajar_ai_noob', 'outsourcepm', 'wedelia_app']);
 
 await loadDotenv(resolve(ROOT, '.env'));
 const characterMemoryRpc = memoryRpc({ url: process.env.SUPABASE_URL, key: process.env.SUPABASE_SERVICE_ROLE_KEY });
@@ -355,7 +355,7 @@ async function commandAiNewsTweet(options) {
 
 async function commandMentionContext(options) {
   const candidates = await collectMentionReactionCandidates();
-  const existingPending = await readMentionPending();
+  const existingPending = visibleMentionPending(await readMentionPending());
   const context = {
     workflow: 'mention-reaction',
     releaseMode: releaseMode(),
@@ -450,6 +450,7 @@ async function commandMentionPropose(options) {
     : await readJson(statePath('mention-context.json'), null);
   const candidates = Array.isArray(source?.candidates) ? source.candidates : [];
   const items = normalizeMentionItems(inputItems, candidates);
+  const eligibleCandidates = candidates.filter((candidate) => !isBlockedMentionReactionAuthor(candidate));
   if (!items.length) {
     throw new Error(revised ? `no valid mention items matched candidates of pending: ${revised.id}` : 'no valid mention items matched current candidates');
   }
@@ -473,9 +474,9 @@ async function commandMentionPropose(options) {
     kind: 'mention-reaction',
     status: 'needs_approval',
     createdAt: new Date().toISOString(),
-    candidates,
+    candidates: eligibleCandidates,
     items,
-    checkedTweetLogIds: candidates.map((candidate) => candidate.tweetLogId).filter(Boolean),
+    checkedTweetLogIds: eligibleCandidates.map((candidate) => candidate.tweetLogId).filter(Boolean),
     revisionCount: Number(source?.revisionCount || 0),
     supersedesPendingId: source?.supersedesPendingId || previousPending?.id || undefined,
     ...threadState,
@@ -522,7 +523,7 @@ async function commandCleanupThreads(options) {
 }
 
 async function commandMentionPending(options) {
-  const pending = await readMentionPending();
+  const pending = visibleMentionPending(await readMentionPending());
   if (!pending) {
     console.log('No pending mention-reaction.');
     return;
@@ -532,7 +533,7 @@ async function commandMentionPending(options) {
 }
 
 async function commandNotifyMentionPending(options) {
-  const pending = await readMentionPending();
+  const pending = visibleMentionPending(await readMentionPending());
   if (!pending) throw new Error('no pending mention-reaction');
   const channel = options.channel || process.env.DISCORD_HOME_CHANNEL;
   if (!channel) throw new Error('missing --channel or DISCORD_HOME_CHANNEL');
@@ -592,7 +593,7 @@ async function commandMentionResolve(options) {
   const match = threadId
     ? await readMentionPendingForThread(threadId)
     : { pending: await readMentionPending(), path: statePath("pending-mention-reaction.json"), current: true };
-  const pending = match.pending;
+  const pending = visibleMentionPending(match.pending);
   if (!pending) throw new Error(threadId ? `no pending mention-reaction for thread: ${threadId}` : 'no pending mention-reaction');
   const text = required(options.text, '--text');
   const decision = parseReactionApprovalReply(text, mentionApprovalDefaultIds(pending));
@@ -654,6 +655,9 @@ async function commandMentionApprove(options) {
   const alreadyExecuted = mentionExecutedItemIds(pending);
   const selected = pending.items.filter((item) => ids.includes(item.id) && !alreadyExecuted.has(item.id));
   if (!selected.length) throw new Error(`no unexecuted mention items matched: ${ids.join(",")}`);
+  if (selected.some((item) => isBlockedMentionItem(item, pending))) {
+    throw new Error('blocked mention author in selected items');
+  }
   // Validate the complete selection before any X call or closing the pending plan.
   for (const item of selected) for (const action of ['reply','quote']) {
     if (item[`${action}Action`] === action) await xMemory.validate(item, action);
@@ -811,7 +815,7 @@ async function commandState(options) {
   const state = {
     releaseMode: releaseMode(),
     runState: await readJson(statePath('run-state.json'), {}),
-    pendingMentionReaction: await readMentionPending(),
+    pendingMentionReaction: visibleMentionPending(await readMentionPending()),
     lastMentionReactionResult: await readJson(statePath('last-mention-reaction-result.json'), null),
     lastHashtagReactionResult: await readJson(statePath('last-hashtag-reaction-result.json'), null),
   };
@@ -881,15 +885,26 @@ async function commandReleaseMode(options) {
   }, options);
 }
 
+// checked_by_nikechan is shared with hashtags. Page past excluded authors
+// without marking their posts checked or letting them fill the oldest ten slots.
+async function readMentionLogs(query) {
+  const logs = [];
+  for (let offset = 0; logs.length < 10; offset += 10) {
+    const page = rows(await supabaseGet(`${query}&limit=10&offset=${offset}`));
+    logs.push(...page.filter((log) => !isBlockedMentionReactionAuthor(log)));
+    if (page.length < 10) break;
+  }
+  return logs.slice(0, 10);
+}
+
 async function collectMentionReactionCandidates() {
   const since = recentCutoffIso();
   const [rawReplies, rawMentions] = await Promise.all([
-    supabaseGet(`tweet_logs?checked_by_nikechan=eq.false&created_at=gte.${encodeURIComponent(since)}&type=in.(reply,quote,mention)&order=created_at.asc&limit=10&select=id,post_id,user_id,username,name,body,type,original_tweet_id,original_tweet_url,created_at`),
-    supabaseGet(`tweet_logs?checked_by_nikechan=eq.false&created_at=gte.${encodeURIComponent(since)}&type=neq.reply&type=neq.quote&body=like.*%40${encodeURIComponent(ACCOUNT_NAME)}*&order=created_at.asc&limit=10&select=id,post_id,user_id,username,name,body,type,created_at`),
+    readMentionLogs(`tweet_logs?checked_by_nikechan=eq.false&created_at=gte.${encodeURIComponent(since)}&type=in.(reply,quote,mention)&order=created_at.asc,id.asc&select=id,post_id,user_id,username,name,body,type,original_tweet_id,original_tweet_url,created_at`),
+    readMentionLogs(`tweet_logs?checked_by_nikechan=eq.false&created_at=gte.${encodeURIComponent(since)}&type=neq.reply&type=neq.quote&body=like.*%40${encodeURIComponent(ACCOUNT_NAME)}*&order=created_at.asc,id.asc&select=id,post_id,user_id,username,name,body,type,created_at`),
   ]);
-  const logs = [...rows(rawReplies), ...rows(rawMentions)];
+  const logs = [...rawReplies, ...rawMentions];
   const deduped = [...new Map(logs.map((log) => [String(log.post_id || log.id), log])).values()]
-    .filter((log) => !isBlockedMentionReactionAuthor(log))
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
     .slice(0, 10);
 
@@ -935,6 +950,23 @@ function normalizeXHandle(value) {
 
 function isBlockedMentionReactionAuthor(log) {
   return MENTION_REACTION_BLOCKED_HANDLES.has(normalizeXHandle(log.username));
+}
+
+// Older pending items could carry a model-supplied username. Check the
+// original candidate as well, including when approving an archived plan.
+function isBlockedMentionItem(item, pending) {
+  return isBlockedMentionReactionAuthor(item) || pending.candidates?.some((candidate) =>
+    isBlockedMentionReactionAuthor(candidate) &&
+    (candidate.postId === item.postId || candidate.tweetLogId === item.tweetLogId));
+}
+
+function visibleMentionPending(pending) {
+  if (!pending) return null;
+  const items = pending.items.filter((item) => !isBlockedMentionItem(item, pending));
+  if (!items.length) return null;
+  const candidates = (pending.candidates || []).filter((candidate) => !isBlockedMentionReactionAuthor(candidate));
+  if (items.length === pending.items.length && candidates.length === (pending.candidates?.length || 0)) return pending;
+  return { ...pending, items, candidates, checkedTweetLogIds: candidates.map((candidate) => candidate.tweetLogId) };
 }
 
 async function collectHashtagReactionCandidates() {
@@ -1154,7 +1186,7 @@ export function normalizeMentionItems(inputItems, candidates) {
   return inputItems.map((item, index) => {
     const id = normalizeReactionItemId(item.id || `m${index + 1}`, 'm');
     const candidate = byLogId.get(String(item.tweetLogId || '')) || byId.get(id) || candidates[index];
-    if (!candidate) return null;
+    if (!candidate || isBlockedMentionReactionAuthor(candidate) || isBlockedMentionReactionAuthor(item)) return null;
     const replyText = sanitizeTweetText(String(item.replyText || ''), Boolean(candidate.newsContext?.newsId));
     const quoteText = sanitizeTweetText(String(item.quoteText || ''));
     const guardedReplyText = guardMentionText(replyText, candidate);
@@ -1174,7 +1206,7 @@ export function normalizeMentionItems(inputItems, candidates) {
       id,
       tweetLogId: String(item.tweetLogId || candidate.tweetLogId),
       postId: String(candidate.postId),
-      username: String(item.username || candidate.username),
+      username: String(candidate.username || item.username || ''),
       displayName: String(item.displayName || candidate.displayName),
       type: String(item.type || candidate.type || 'mention'),
       body: String(candidate.body || item.body || ''),
@@ -2301,7 +2333,7 @@ async function setMentionPendingThread(pending, thread) {
 async function findPendingByThreadId(threadId) {
   const normalized = String(threadId || '').trim();
   const mentionMatch = await readMentionPendingForThread(normalized);
-  const mentionReaction = mentionMatch.pending;
+  const mentionReaction = visibleMentionPending(mentionMatch.pending);
   if (mentionReaction?.threadId && String(mentionReaction.threadId) === normalized) {
     return {
       match: true,

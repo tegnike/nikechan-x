@@ -54,6 +54,8 @@ node scripts/nikechan-x.mjs hashtag-context --json
 node scripts/nikechan-x.mjs hashtag-execute --items-json '{"items":[...]}' --json
 ```
 
+メンション反応では、マスター（@tegnike）を含む除外対象の投稿者を、先頭の `@` と大文字・小文字を無視して照合します。未処理ログは候補から外し、後続の投稿を読みます。ハッシュタグ反応と共用の `checked_by_nikechan` は除外だけでは更新しません。保存済みの候補からの提案・再通知も防ぎ、過去の提案を含めて承認対象に除外投稿があれば、選択全体を送信前に止めます。
+
 `mention-propose --json` は保存したpendingを、`mention-approve --json` と `hashtag-execute --json` は実行結果をJSONで出します。`--revise` は修正元のpendingの `candidates` で返信案を照合するので、あとで `mention-context` が走っても修正できます。修正元のpendingは `revisedInto` に新しいIDを持ち、承認できなくなります。修正元に実行済みの項目があれば、同じ相手へ2回投稿しないようエラーで止まります。`--pending-id` は今のpendingを先に探し、なければ新しい提案に置き換えられたpendingを探します。どちらも、IDが見つからないときと、そのpendingをすべて実行済みのときはエラーで止まります。`--pending-id` には `--ids` と `--expect-json` が要ります。`--expect-json` はNiuseがマスターに見せた控えで、`--ids` の項目ごとに `id`・`postId`・`replyAction`・`replyText`・`quoteAction`・`quoteText` を持ちます。項目の組か、どれか1つの欄でもpendingと違えば、Xへ何も出さずにエラーで止まります（無い文は空として比べます）。
 
 xangiとDiscordで使うコマンド、手で使うコマンド:

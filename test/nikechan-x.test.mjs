@@ -1147,3 +1147,61 @@ test('reply that pastes person notes is blocked, natural use is allowed', async 
   assert.equal(natural.replyUsedPersonProfile, true);
   assert.equal(natural.personProfile, undefined, 'notes stay in candidates, not in proposed items');
 });
+
+test('mention-context pages past unchecked master posts on both paths and leaves hashtags eligible', () => withStateDir(async (stateDir) => {
+  const preload = join(stateDir, 'mock-supabase.mjs');
+  await writeFile(preload, `
+    globalThis.fetch = async (url, options = {}) => {
+      const { pathname, searchParams } = new URL(url);
+      if (!pathname.endsWith('/tweet_logs')) return Response.json([]);
+      if ((options.method || 'GET') !== 'GET') process.exit(91);
+      const master = { id: 'master', post_id: '2136382858809975083', username: '@TeGNiKe', body: '@ai_nikechan #AIニケちゃん' };
+      if (searchParams.has('or')) return Response.json([master]);
+      const bodySearch = searchParams.has('body');
+      if (searchParams.get('offset') === '10') {
+        const id = bodySearch ? 'fan2' : 'fan1';
+        return Response.json([{ ...master, id, post_id: id, username: id }]);
+      }
+      return Response.json(Array.from({ length: 10 }, (_, i) => ({
+        ...master, id: String(i), post_id: String(i), type: bodySearch ? 'tweet' : ['mention', 'reply', 'quote'][i % 3],
+      })));
+    };
+  `);
+  const collect = (command) => {
+    const result = spawnSync(process.execPath, ['--import', preload, 'scripts/nikechan-x.mjs', command, '--json'], {
+      cwd: join(import.meta.dirname, '..'), encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, NIKECHAN_X_STATE_DIR: stateDir, NIKECHAN_X_RELEASE_MODE: 'dry-run',
+        NIKECHAN_X_CHARACTER_MEMORY_MODE: 'off', SUPABASE_URL: 'https://fixture.invalid', SUPABASE_SERVICE_ROLE_KEY: 'fixture' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).candidates.map((candidate) => candidate.username);
+  };
+  assert.deepEqual(collect('mention-context'), ['fan1', 'fan2']);
+  assert.deepEqual(collect('mention-context'), ['fan1', 'fan2']);
+  assert.deepEqual(collect('hashtag-context'), ['@TeGNiKe']);
+}));
+
+test('stale mention context cannot propose a reply or quote to the master under another username', () => withStateDir(async (stateDir) => {
+  const master = { ...mentionCandidate(1), username: 'TEGNIKE', type: 'quote' };
+  const fan = { ...mentionCandidate(2), id: 'm2' };
+  await writeFile(join(stateDir, 'mention-context.json'), JSON.stringify({ candidates: [master, fan] }));
+  const items = [{ ...mentionItem(master, '返信です'), username: 'fan1', quoteAction: 'quote', quoteText: '引用です' }];
+  const propose = () => runCli(stateDir, 'mention-propose', '--items-json', JSON.stringify({ items }), '--json');
+  assert.match(propose().stderr, /no valid mention items/);
+  items.push(mentionItem(fan, 'ありがとうございます'));
+  const pending = JSON.parse(propose().stdout);
+  assert.deepEqual(pending.items.map((item) => item.id), ['m2']);
+  assert.deepEqual(pending.checkedTweetLogIds, [fan.tweetLogId]);
+}));
+
+test('master items in current and archived pending cannot be notified, revised or approved', () => withStateDir(async (stateDir) => {
+  const master = { ...mentionCandidate(1), username: '@tegnike' };
+  const item = { ...mentionItem(master, '返信です'), username: 'fan1' };
+  const pending = { id: 'old', candidates: [master], items: [item] };
+  await writeFile(join(stateDir, 'pending-mention-reaction.json'), JSON.stringify(pending));
+  assert.match(runCli(stateDir, 'notify-mention-pending').stderr, /no pending/);
+  assert.match(approveById(stateDir, pending).stderr, /blocked mention author/);
+  assert.equal((await proposeFromContext(stateDir, mentionCandidate(2), 'ありがとう')).status, 0);
+  assert.match(approveById(stateDir, pending).stderr, /blocked mention author/);
+  assert.match(runCli(stateDir, 'mention-propose', '--revise', pending.id, '--items-json', JSON.stringify([item])).stderr, /no valid mention items/);
+}));
